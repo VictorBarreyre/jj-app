@@ -92,15 +92,14 @@ export const rentalContractsController = {
       }
 
       // Filtrer par date de paiement (arrhes, solde ou dépôt de garantie)
+      // Les dates de paiement sont stockées en String (ex: "2026-03-13")
       if (paymentDate) {
-        const paymentDateStr = paymentDate.toString();
-        const dayStart = new Date(`${paymentDateStr}T00:00:00.000Z`);
-        const dayEnd = new Date(`${paymentDateStr}T23:59:59.999Z`);
+        const paymentDateStr = paymentDate.toString(); // format YYYY-MM-DD
         const paymentCondition = {
           $or: [
-            { 'paiementArrhes.date': { $gte: dayStart, $lte: dayEnd } },
-            { 'paiementSolde.date': { $gte: dayStart, $lte: dayEnd } },
-            { 'paiementDepotGarantie.date': { $gte: dayStart, $lte: dayEnd } }
+            { 'paiementArrhes.date': paymentDateStr },
+            { 'paiementSolde.date': paymentDateStr },
+            { 'paiementDepotGarantie.date': paymentDateStr }
           ]
         };
         if (!query.$and) query.$and = [];

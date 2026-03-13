@@ -82,46 +82,54 @@ export function DailyRevenuePage({ onBack, onEditOrder }: DailyRevenuePageProps)
     const solde: PaymentSummary = { total: 0, especes: 0, carte: 0, virement: 0, cheque: 0, count: 0 };
     const depotGarantie: PaymentSummary = { total: 0, especes: 0, carte: 0, virement: 0, cheque: 0, count: 0 };
 
+    // Helper pour extraire la date au format YYYY-MM-DD depuis une string ou Date
+    const toDateStr = (d: any): string | null => {
+      if (!d) return null;
+      if (typeof d === 'string') return d.split('T')[0];
+      return new Date(d).toISOString().split('T')[0];
+    };
+
+    // Helper pour accumuler un paiement dans un résumé
+    const addPayment = (summary: PaymentSummary, amount: number, method?: PaymentMethod) => {
+      summary.total += amount;
+      summary.count++;
+      if (method === 'especes') summary.especes += amount;
+      else if (method === 'carte') summary.carte += amount;
+      else if (method === 'virement') summary.virement += amount;
+      else if (method === 'cheque') summary.cheque += amount;
+    };
+
     contractsData.contracts.forEach((contract: RentalContract) => {
-      // Arrhes
-      if (contract.paiementArrhes?.amount && contract.paiementArrhes?.method) {
-        const paymentDate = contract.paiementArrhes.date ? new Date(contract.paiementArrhes.date).toISOString().split('T')[0] : null;
+      // Arrhes — fallback sur contract.arrhes si amount manquant
+      if (contract.paiementArrhes?.date) {
+        const paymentDate = toDateStr(contract.paiementArrhes.date);
         if (paymentDate === selectedDate) {
-          arrhes.total += contract.paiementArrhes.amount;
-          arrhes.count++;
-          const method = contract.paiementArrhes.method as PaymentMethod;
-          if (method === 'especes') arrhes.especes += contract.paiementArrhes.amount;
-          else if (method === 'carte') arrhes.carte += contract.paiementArrhes.amount;
-          else if (method === 'virement') arrhes.virement += contract.paiementArrhes.amount;
-          else if (method === 'cheque') arrhes.cheque += contract.paiementArrhes.amount;
+          const amount = contract.paiementArrhes.amount || contract.arrhes || 0;
+          if (amount > 0) {
+            addPayment(arrhes, amount, contract.paiementArrhes.method as PaymentMethod);
+          }
         }
       }
 
-      // Solde
-      if (contract.paiementSolde?.amount && contract.paiementSolde?.method) {
-        const paymentDate = contract.paiementSolde.date ? new Date(contract.paiementSolde.date).toISOString().split('T')[0] : null;
+      // Solde — fallback sur tarifLocation - arrhes
+      if (contract.paiementSolde?.date) {
+        const paymentDate = toDateStr(contract.paiementSolde.date);
         if (paymentDate === selectedDate) {
-          solde.total += contract.paiementSolde.amount;
-          solde.count++;
-          const method = contract.paiementSolde.method as PaymentMethod;
-          if (method === 'especes') solde.especes += contract.paiementSolde.amount;
-          else if (method === 'carte') solde.carte += contract.paiementSolde.amount;
-          else if (method === 'virement') solde.virement += contract.paiementSolde.amount;
-          else if (method === 'cheque') solde.cheque += contract.paiementSolde.amount;
+          const amount = contract.paiementSolde.amount || (contract.tarifLocation || 0) - (contract.arrhes || 0);
+          if (amount > 0) {
+            addPayment(solde, amount, contract.paiementSolde.method as PaymentMethod);
+          }
         }
       }
 
-      // Dépôt de garantie
-      if (contract.paiementDepotGarantie?.amount && contract.paiementDepotGarantie?.method) {
-        const paymentDate = contract.paiementDepotGarantie.date ? new Date(contract.paiementDepotGarantie.date).toISOString().split('T')[0] : null;
+      // Dépôt de garantie — fallback sur contract.depotGarantie
+      if (contract.paiementDepotGarantie?.date) {
+        const paymentDate = toDateStr(contract.paiementDepotGarantie.date);
         if (paymentDate === selectedDate) {
-          depotGarantie.total += contract.paiementDepotGarantie.amount;
-          depotGarantie.count++;
-          const method = contract.paiementDepotGarantie.method as PaymentMethod;
-          if (method === 'especes') depotGarantie.especes += contract.paiementDepotGarantie.amount;
-          else if (method === 'carte') depotGarantie.carte += contract.paiementDepotGarantie.amount;
-          else if (method === 'virement') depotGarantie.virement += contract.paiementDepotGarantie.amount;
-          else if (method === 'cheque') depotGarantie.cheque += contract.paiementDepotGarantie.amount;
+          const amount = contract.paiementDepotGarantie.amount || contract.depotGarantie || 0;
+          if (amount > 0) {
+            addPayment(depotGarantie, amount, contract.paiementDepotGarantie.method as PaymentMethod);
+          }
         }
       }
     });
@@ -166,39 +174,55 @@ export function DailyRevenuePage({ onBack, onEditOrder }: DailyRevenuePageProps)
     contractsData.contracts.forEach((contract: RentalContract) => {
       const paymentsForContract: PaymentInfo[] = [];
 
+      // Helper pour extraire la date
+      const toDateStr = (d: any): string | null => {
+        if (!d) return null;
+        if (typeof d === 'string') return d.split('T')[0];
+        return new Date(d).toISOString().split('T')[0];
+      };
+
       // Arrhes
-      if (contract.paiementArrhes?.amount && contract.paiementArrhes?.method) {
-        const paymentDate = contract.paiementArrhes.date ? new Date(contract.paiementArrhes.date).toISOString().split('T')[0] : null;
+      if (contract.paiementArrhes?.date) {
+        const paymentDate = toDateStr(contract.paiementArrhes.date);
         if (paymentDate === selectedDate) {
-          paymentsForContract.push({
-            type: 'arrhes',
-            amount: contract.paiementArrhes.amount,
-            method: contract.paiementArrhes.method as PaymentMethod
-          });
+          const amount = contract.paiementArrhes.amount || contract.arrhes || 0;
+          if (amount > 0) {
+            paymentsForContract.push({
+              type: 'arrhes',
+              amount,
+              method: (contract.paiementArrhes.method || 'especes') as PaymentMethod
+            });
+          }
         }
       }
 
       // Solde
-      if (contract.paiementSolde?.amount && contract.paiementSolde?.method) {
-        const paymentDate = contract.paiementSolde.date ? new Date(contract.paiementSolde.date).toISOString().split('T')[0] : null;
+      if (contract.paiementSolde?.date) {
+        const paymentDate = toDateStr(contract.paiementSolde.date);
         if (paymentDate === selectedDate) {
-          paymentsForContract.push({
-            type: 'solde',
-            amount: contract.paiementSolde.amount,
-            method: contract.paiementSolde.method as PaymentMethod
-          });
+          const amount = contract.paiementSolde.amount || (contract.tarifLocation || 0) - (contract.arrhes || 0);
+          if (amount > 0) {
+            paymentsForContract.push({
+              type: 'solde',
+              amount,
+              method: (contract.paiementSolde.method || 'especes') as PaymentMethod
+            });
+          }
         }
       }
 
       // Depot de garantie
-      if (contract.paiementDepotGarantie?.amount && contract.paiementDepotGarantie?.method) {
-        const paymentDate = contract.paiementDepotGarantie.date ? new Date(contract.paiementDepotGarantie.date).toISOString().split('T')[0] : null;
+      if (contract.paiementDepotGarantie?.date) {
+        const paymentDate = toDateStr(contract.paiementDepotGarantie.date);
         if (paymentDate === selectedDate) {
-          paymentsForContract.push({
-            type: 'depot',
-            amount: contract.paiementDepotGarantie.amount,
-            method: contract.paiementDepotGarantie.method as PaymentMethod
-          });
+          const amount = contract.paiementDepotGarantie.amount || contract.depotGarantie || 0;
+          if (amount > 0) {
+            paymentsForContract.push({
+              type: 'depot',
+              amount,
+              method: (contract.paiementDepotGarantie.method || 'especes') as PaymentMethod
+            });
+          }
         }
       }
 
