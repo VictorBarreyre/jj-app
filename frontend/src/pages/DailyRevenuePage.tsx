@@ -149,7 +149,7 @@ export function DailyRevenuePage({ onBack, onEditOrder }: DailyRevenuePageProps)
       arrhes,
       solde,
       depotGarantie,
-      grandTotal: arrhes.total + solde.total + depotGarantie.total
+      grandTotal: tarifLocation.total + arrhes.total + solde.total + depotGarantie.total
     };
   }, [contractsData, selectedDate]);
 
