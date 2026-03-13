@@ -69,18 +69,21 @@ export function DailyRevenuePage({ onBack, onEditOrder }: DailyRevenuePageProps)
 
   // Calculer les recettes
   const revenueSummary = useMemo(() => {
+    const empty = { total: 0, especes: 0, carte: 0, virement: 0, cheque: 0, count: 0 };
     if (!contractsData?.contracts) {
       return {
-        arrhes: { total: 0, especes: 0, carte: 0, virement: 0, cheque: 0, count: 0 },
-        solde: { total: 0, especes: 0, carte: 0, virement: 0, cheque: 0, count: 0 },
-        depotGarantie: { total: 0, especes: 0, carte: 0, virement: 0, cheque: 0, count: 0 },
+        tarifLocation: { ...empty },
+        arrhes: { ...empty },
+        solde: { ...empty },
+        depotGarantie: { ...empty },
         grandTotal: 0
       };
     }
 
-    const arrhes: PaymentSummary = { total: 0, especes: 0, carte: 0, virement: 0, cheque: 0, count: 0 };
-    const solde: PaymentSummary = { total: 0, especes: 0, carte: 0, virement: 0, cheque: 0, count: 0 };
-    const depotGarantie: PaymentSummary = { total: 0, especes: 0, carte: 0, virement: 0, cheque: 0, count: 0 };
+    const tarifLocation: PaymentSummary = { ...empty };
+    const arrhes: PaymentSummary = { ...empty };
+    const solde: PaymentSummary = { ...empty };
+    const depotGarantie: PaymentSummary = { ...empty };
 
     // Helper pour extraire la date au format YYYY-MM-DD depuis une string ou Date
     const toDateStr = (d: any): string | null => {
@@ -100,6 +103,13 @@ export function DailyRevenuePage({ onBack, onEditOrder }: DailyRevenuePageProps)
     };
 
     contractsData.contracts.forEach((contract: RentalContract) => {
+      // Tarif location — affiché le jour du retrait (dateRetrait / "à prendre le")
+      const retraitDate = toDateStr(contract.dateRetrait);
+      if (retraitDate === selectedDate && contract.tarifLocation && contract.tarifLocation > 0) {
+        tarifLocation.total += contract.tarifLocation;
+        tarifLocation.count++;
+      }
+
       // Arrhes — fallback sur contract.arrhes si amount manquant
       if (contract.paiementArrhes?.date) {
         const paymentDate = toDateStr(contract.paiementArrhes.date);
@@ -135,6 +145,7 @@ export function DailyRevenuePage({ onBack, onEditOrder }: DailyRevenuePageProps)
     });
 
     return {
+      tarifLocation,
       arrhes,
       solde,
       depotGarantie,
@@ -147,9 +158,9 @@ export function DailyRevenuePage({ onBack, onEditOrder }: DailyRevenuePageProps)
     if (!contractsData?.contracts) return [];
 
     interface PaymentInfo {
-      type: 'arrhes' | 'solde' | 'depot';
+      type: 'location' | 'arrhes' | 'solde' | 'depot';
       amount: number;
-      method: PaymentMethod;
+      method?: PaymentMethod;
     }
 
     interface OrderWithPayments {
@@ -180,6 +191,15 @@ export function DailyRevenuePage({ onBack, onEditOrder }: DailyRevenuePageProps)
         if (typeof d === 'string') return d.split('T')[0];
         return new Date(d).toISOString().split('T')[0];
       };
+
+      // Tarif location — affiché le jour du retrait
+      const retraitDate = toDateStr(contract.dateRetrait);
+      if (retraitDate === selectedDate && contract.tarifLocation && contract.tarifLocation > 0) {
+        paymentsForContract.push({
+          type: 'location',
+          amount: contract.tarifLocation
+        });
+      }
 
       // Arrhes
       if (contract.paiementArrhes?.date) {
@@ -304,7 +324,7 @@ export function DailyRevenuePage({ onBack, onEditOrder }: DailyRevenuePageProps)
   };
 
   // Icône pour le mode de paiement
-  const PaymentMethodIcon = ({ method }: { method: PaymentMethod }) => {
+  const PaymentMethodIcon = ({ method }: { method?: PaymentMethod }) => {
     switch (method) {
       case 'carte':
         return <CreditCard className="w-4 h-4" />;
@@ -320,8 +340,9 @@ export function DailyRevenuePage({ onBack, onEditOrder }: DailyRevenuePageProps)
   };
 
   // Label pour le type de paiement
-  const getPaymentTypeLabel = (type: 'arrhes' | 'solde' | 'depot') => {
+  const getPaymentTypeLabel = (type: 'location' | 'arrhes' | 'solde' | 'depot') => {
     switch (type) {
+      case 'location': return 'Tarif location';
       case 'arrhes': return 'Arrhes';
       case 'solde': return 'Solde';
       case 'depot': return 'Depot garantie';
@@ -329,8 +350,9 @@ export function DailyRevenuePage({ onBack, onEditOrder }: DailyRevenuePageProps)
   };
 
   // Couleur pour le type de paiement
-  const getPaymentTypeColor = (type: 'arrhes' | 'solde' | 'depot') => {
+  const getPaymentTypeColor = (type: 'location' | 'arrhes' | 'solde' | 'depot') => {
     switch (type) {
+      case 'location': return 'bg-amber-100 text-amber-700';
       case 'arrhes': return 'bg-blue-100 text-blue-700';
       case 'solde': return 'bg-green-100 text-green-700';
       case 'depot': return 'bg-purple-100 text-purple-700';
@@ -548,6 +570,19 @@ export function DailyRevenuePage({ onBack, onEditOrder }: DailyRevenuePageProps)
                   </div>
                 </div>
               </div>
+
+              {/* Tarif location du jour (retraits) */}
+              {revenueSummary.tarifLocation.count > 0 && (
+                <div className="bg-amber-50 border border-amber-200 rounded-xl p-4">
+                  <div className="flex items-center justify-between mb-1">
+                    <h3 className="font-semibold text-amber-800 text-sm text-left">
+                      <span className="text-amber-600 font-normal">{revenueSummary.tarifLocation.count}</span> Tarif{revenueSummary.tarifLocation.count > 1 ? 's' : ''} location (retraits du jour)
+                    </h3>
+                    <p className="text-xl font-bold text-amber-700">{formatAmount(revenueSummary.tarifLocation.total)}</p>
+                  </div>
+                  <p className="text-xs text-amber-600 text-left">Commandes dont le retrait est prévu ce jour</p>
+                </div>
+              )}
 
               {/* Résumé par type */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
