@@ -1,0 +1,408 @@
+// Schéma Prisma — migration MongoDB -> PostgreSQL (JJ Location)
+// Voir backend/MIGRATION_POSTGRES.md pour le plan complet.
+//
+// Conventions :
+// - id : uuid généré côté Prisma
+// - legacyId : ancien _id Mongo (String), sert au script de migration et aux vérifications.
+//   À supprimer dans une migration ultérieure, une fois la bascule validée.
+// - Montants : Decimal(10,2) (jamais Float)
+// - Champs "Mongo-only" supprimés : quantiteDisponible (calculé), isGroup (dérivé de type),
+//   List.contractIds (fusionné dans ListParticipant)
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────── Enums ───────────────────────────
+
+enum UserRole {
+  vendeur
+  admin
+}
+
+enum ContractStatus {
+  brouillon
+  confirme
+  rendu
+  livree
+}
+
+enum ContractType {
+  individuel
+  groupe
+}
+
+enum PaymentMethod {
+  especes
+  carte
+  virement
+  cheque
+  autre
+}
+
+enum PaymentKind {
+  arrhes
+  solde
+  depot_garantie
+}
+
+enum ChaussuresType {
+  V // Vernies
+  NV // Non vernies
+}
+
+enum PieceKind {
+  veste
+  gilet
+  pantalon
+  ceinture
+}
+
+enum ExtraDayArticles {
+  chemise
+  chemise_bm
+  chemise_bm_ndpap
+  chemise_ndpap
+}
+
+enum ArticleCategory {
+  veste
+  gilet
+  pantalon
+  accessoire
+}
+
+enum StockSubCategory {
+  jaquette
+  costume_ville      @map("costume-ville")
+  smoking
+  habit_queue_de_pie @map("habit-queue-de-pie")
+  autre
+  classique_standard @map("classique-standard")
+  classique_croise   @map("classique-croise")
+  ficelle_droit      @map("ficelle-droit")
+  ficelle_croise     @map("ficelle-croise")
+  ecru_croise        @map("ecru-croise")
+  habit
+  ceinture
+}
+
+enum MovementType {
+  entree
+  sortie
+  reservation
+  retour
+  annulation
+  destruction
+  perte
+}
+
+// ─────────────────────────── Utilisateurs ───────────────────────────
+
+model User {
+  id                   String    @id @default(uuid())
+  legacyId             String?   @unique
+  nom                  String
+  prenom               String?
+  email                String    @unique // stocké en minuscules (à garantir dans le code)
+  password             String // hash bcrypt, copié tel quel depuis Mongo
+  role                 UserRole  @default(vendeur)
+  isActive             Boolean   @default(true)
+  resetPasswordToken   String?
+  resetPasswordExpires DateTime?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  @@index([nom, prenom])
+  @@map("users")
+}
+
+// ─────────────────────────── Clients ───────────────────────────
+// Nouveau : n'existait pas en Mongo (client embarqué dans chaque contrat).
+// Dédoublonnage à la migration sur (telephone, nom, prenom).
+// Pas d'unicité sur le téléphone : une famille peut partager un numéro.
+
+model Client {
+  id        String     @id @default(uuid())
+  nom       String
+  prenom    String?
+  telephone String
+  email     String?
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+  contracts Contract[]
+
+  @@index([telephone])
+  @@index([nom, prenom])
+  @@map("clients")
+}
+
+// ─────────────────────────── Stock ───────────────────────────
+
+model StockItem {
+  id               String            @id @default(uuid())
+  legacyId         String?           @unique
+  category         ArticleCategory
+  subCategory      StockSubCategory? // obligatoire si category = veste | gilet (CHECK en SQL)
+  reference        String
+  taille           String
+  couleur          String?
+  prix             Decimal?          @db.Decimal(10, 2)
+  quantiteStock    Int               @default(0)
+  quantiteReservee Int               @default(0)
+  // quantiteDisponible = quantiteStock - quantiteReservee : calculé, plus stocké
+  seuilAlerte      Int               @default(5)
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+
+  movements     StockMovement[]
+  alerts        StockAlert[]
+  contractItems ContractStockItem[]
+
+  @@index([category, subCategory])
+  @@index([reference, taille])
+  @@map("stock_items")
+}
+
+model StockMovement {
+  id           String       @id @default(uuid())
+  legacyId     String?      @unique
+  stockItemId  String
+  stockItem    StockItem    @relation(fields: [stockItemId], references: [id], onDelete: Cascade)
+  type         MovementType
+  quantite     Int // positive ou négative
+  dateMovement DateTime     @default(now())
+  datePrevue   DateTime?
+  dateRetour   DateTime?
+  // Était un String libre en Mongo. Devient une vraie FK ; NULL si le contrat n'existe plus.
+  contractId   String?
+  contract     Contract?    @relation(fields: [contractId], references: [id], onDelete: SetNull)
+  vendeur      String
+  commentaire  String?
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  @@index([stockItemId, dateMovement])
+  @@index([contractId])
+  @@map("stock_movements")
+}
+
+model StockAlert {
+  id               String    @id @default(uuid())
+  legacyId         String?   @unique
+  stockItemId      String
+  stockItem        StockItem @relation(fields: [stockItemId], references: [id], onDelete: Cascade)
+  reference        String
+  taille           String
+  quantiteActuelle Int
+  seuilAlerte      Int
+  dateDetection    DateTime  @default(now())
+  estActive        Boolean   @default(true)
+  message          String
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@index([estActive])
+  @@index([stockItemId])
+  @@map("stock_alerts")
+}
+
+// ─────────────────────────── Contrats ───────────────────────────
+
+model Contract {
+  id       String  @id @default(uuid())
+  legacyId String? @unique
+  numero   String  @unique // ex: JJ-2025-00042
+
+  // Dates
+  dateCreation  DateTime
+  dateEvenement DateTime
+  dateRetrait   DateTime
+  dateRetour    DateTime
+
+  // Personnes
+  clientId String
+  client   Client @relation(fields: [clientId], references: [id])
+  vendeur  String // nom du vendeur (texte, comme en Mongo)
+
+  // Tenue individuelle (les pièces sont dans ContractPiece)
+  tailleChapeau    String?
+  tailleChaussures String?
+  chaussuresType   ChaussuresType?
+  notes            String?
+
+  // Financier
+  tarifLocation Decimal @default(0) @db.Decimal(10, 2)
+  depotGarantie Decimal @default(400) @db.Decimal(10, 2)
+  arrhes        Decimal @default(50) @db.Decimal(10, 2)
+
+  // Journées supplémentaires (objet imbriqué en Mongo, aplati ici)
+  extraJoursNombre   Int?
+  extraJoursArticles ExtraDayArticles?
+  extraJoursPrix     Decimal?          @db.Decimal(10, 2)
+
+  // Retour
+  rendu     Boolean   @default(false)
+  dateRendu DateTime?
+
+  status           ContractStatus @default(brouillon)
+  type             ContractType   @default(individuel)
+  // isGroup supprimé : isGroup === (type === 'groupe')
+  participantCount Int?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  pieces       ContractPiece[]
+  stockItems   ContractStockItem[]
+  participants ContractParticipant[]
+  payments     Payment[]
+  movements    StockMovement[]
+  listLinks    ListParticipant[]
+
+  @@index([dateEvenement])
+  @@index([dateRetrait])
+  @@index([dateRetour])
+  @@index([status])
+  @@index([type])
+  @@index([vendeur])
+  @@index([clientId])
+  @@map("contracts")
+}
+
+// Une pièce de tenue (veste/gilet/pantalon/ceinture).
+// Appartient SOIT à un contrat individuel, SOIT à un participant de groupe.
+// CHECK SQL à ajouter à la main dans la migration :
+//   CHECK ((contractId IS NOT NULL)::int + (participantId IS NOT NULL)::int = 1)
+model ContractPiece {
+  id            String               @id @default(uuid())
+  contractId    String?
+  contract      Contract?            @relation(fields: [contractId], references: [id], onDelete: Cascade)
+  participantId String?
+  participant   ContractParticipant? @relation(fields: [participantId], references: [id], onDelete: Cascade)
+
+  kind           PieceKind
+  reference      String
+  taille         String
+  longueur       String? // veste, pantalon
+  longueurManche String? // veste
+  couleur        String?
+  notes          String?
+
+  @@unique([contractId, kind])
+  @@unique([participantId, kind])
+  @@map("contract_pieces")
+}
+
+// Article du stock réservé par un contrat.
+// reference/taille/couleur/prix = snapshot au moment de la location (historique stable
+// même si l'article de stock est renommé).
+model ContractStockItem {
+  id               String     @id @default(uuid())
+  contractId       String
+  contract         Contract   @relation(fields: [contractId], references: [id], onDelete: Cascade)
+  // Était un String sans contrainte. NULL si l'article n'existe plus.
+  stockItemId      String?
+  stockItem        StockItem? @relation(fields: [stockItemId], references: [id], onDelete: SetNull)
+  reference        String
+  taille           String
+  couleur          String?
+  quantiteReservee Int
+  prix             Decimal    @db.Decimal(10, 2)
+
+  @@index([contractId])
+  @@index([stockItemId])
+  @@map("contract_stock_items")
+}
+
+model ContractParticipant {
+  id         String   @id @default(uuid())
+  contractId String
+  contract   Contract @relation(fields: [contractId], references: [id], onDelete: Cascade)
+  position   Int // ordre dans le tableau Mongo d'origine
+
+  nom    String
+  prenom String?
+  notes  String?
+  rendu  Boolean  @default(false)
+  pieces String[] // liste libre de noms de pièces (champ `pieces` Mongo)
+
+  tailleChapeau    String?
+  tailleChaussures String?
+  chaussuresType   ChaussuresType?
+
+  tenue ContractPiece[]
+
+  @@unique([contractId, position])
+  @@map("contract_participants")
+}
+
+// Remplace paiementArrhes / paiementSolde / paiementDepotGarantie.
+model Payment {
+  id         String         @id @default(uuid())
+  contractId String
+  contract   Contract       @relation(fields: [contractId], references: [id], onDelete: Cascade)
+  kind       PaymentKind
+  // `date` était un String en Mongo : à parser (voir doc, section "pièges")
+  date       DateTime?
+  method     PaymentMethod?
+  amount     Decimal?       @db.Decimal(10, 2)
+
+  @@unique([contractId, kind])
+  @@map("payments")
+}
+
+// ─────────────────────────── Listes ───────────────────────────
+
+model List {
+  id            String    @id @default(uuid())
+  legacyId      String?   @unique
+  numero        String    @unique // ex: L-2025-001
+  name          String
+  description   String?
+  telephone     String?
+  dateEvenement DateTime?
+  color         String    @default("#f59e0b")
+  createdBy     String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  participants ListParticipant[]
+
+  @@index([name])
+  @@map("lists")
+}
+
+// Fusionne `participants` (avec rôle) et `contractIds` (legacy) de Mongo.
+model ListParticipant {
+  id         String   @id @default(uuid())
+  listId     String
+  list       List     @relation(fields: [listId], references: [id], onDelete: Cascade)
+  contractId String
+  contract   Contract @relation(fields: [contractId], references: [id], onDelete: Cascade)
+  role       String? // "Marié", "Père du marié", "Témoin"…
+  order      Int
+
+  @@unique([listId, contractId])
+  @@index([contractId])
+  @@map("list_participants")
+}
+
+// ─────────────────────────── Numérotation ───────────────────────────
+// Remplace contract_numbering et list_numbering.
+// Incrément atomique : prisma.counter.upsert({ where: { prefix_year }, update: { lastNumber: { increment: 1 } }, create: {...} })
+// -> pas de doublon si deux vendeurs créent un contrat en même temps.
+
+model Counter {
+  prefix     String // 'JJ' (contrats) | 'L' (listes)
+  year       Int
+  lastNumber Int    @default(0)
+
+  @@id([prefix, year])
+  @@map("counters")
+}
